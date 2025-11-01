@@ -1,0 +1,111 @@
+# 🧠 Install YOLOv8 (Ultralytics)
+!pip install ultralytics --quiet
+
+# Verify installation
+from ultralytics import YOLO
+print("✅ YOLOv8 installed successfully!")
+# ===========================================================
+# 🧠 REAL vs AI IMAGE CLASSIFICATION using YOLOv8 (All-in-One)
+# ===========================================================
+
+!pip install -q ultralytics pillow requests
+
+import os, random, zipfile, shutil, requests
+from pathlib import Path
+from ultralytics import YOLO
+from PIL import Image
+from google.colab import files
+
+# -----------------------------------------------------------
+# STEP 1: PREPARE DATASET STRUCTURE
+# -----------------------------------------------------------
+shutil.rmtree("/content/dataset", ignore_errors=True)
+OUT = Path("/content/dataset")
+for sub in ["train/real","train/ai","val/real","val/ai"]:
+    (OUT/sub).mkdir(parents=True, exist_ok=True)
+
+# Download some REAL images from Unsplash
+real_urls = [
+    "https://images.unsplash.com/photo-1503023345310-bd7c1de61c7d",
+    "https://images.unsplash.com/photo-1517841905240-472988babdf9",
+    "https://images.unsplash.com/photo-1529626455594-4ff0802cfb7e",
+    "https://images.unsplash.com/photo-1500648767791-00dcc994a43e"
+]
+
+def download_images(urls, out_dir, n=20):
+    for i in range(n):
+        url = random.choice(urls)
+        fname = out_dir / f"real_{i:03d}.jpg"
+        try:
+            r = requests.get(url, timeout=10)
+            if r.ok:
+                with open(fname, "wb") as f:
+                    f.write(r.content)
+        except Exception as e:
+            print("⚠️ skip real image:", e)
+
+print("📥 Downloading REAL images...")
+download_images(real_urls, OUT/"train"/"real", 80)
+download_images(real_urls, OUT/"val"/"real", 20)
+
+# -----------------------------------------------------------
+# STEP 2: UPLOAD YOUR AI IMAGES ZIP FILE
+# -----------------------------------------------------------
+print("\n📤 Please upload your ai_images.zip file (contains your 10 AI JPGs/PNGs)")
+uploaded = files.upload()
+
+ai_zip = None
+for fname in uploaded.keys():
+    if fname.lower().endswith(".zip"):
+        ai_zip = fname
+        break
+
+if ai_zip is None:
+    raise SystemExit("❌ Please upload a valid ZIP file containing your AI images.")
+
+# Extract your AI images into dataset folders
+with zipfile.ZipFile(ai_zip, "r") as z:
+    z.extractall("/content/dataset/train/ai")
+
+# Copy half of them to validation folder
+ai_files = os.listdir("/content/dataset/train/ai")
+half = max(1, len(ai_files)//2)
+for f in ai_files[:half]:
+    shutil.copy(f"/content/dataset/train/ai/{f}", f"/content/dataset/val/ai/{f}")
+
+# -----------------------------------------------------------
+# STEP 3: VERIFY DATASET STRUCTURE
+# -----------------------------------------------------------
+print("\n📊 Dataset summary:")
+for split in ["train","val"]:
+    for cls in ["real","ai"]:
+        p = f"/content/dataset/{split}/{cls}"
+        print(f"{p} → {len(os.listdir(p))} images")
+
+num_real = len(os.listdir("/content/dataset/train/real"))
+num_ai = len(os.listdir("/content/dataset/train/ai"))
+if num_real == 0 or num_ai == 0:
+    raise SystemExit("❌ One of the folders is empty. Please check your upload.")
+
+# -----------------------------------------------------------
+# STEP 4: TRAIN YOLOv8 CLASSIFICATION MODEL
+# -----------------------------------------------------------
+print("\n🚀 Starting YOLOv8 training (10 epochs)...")
+model = YOLO("yolov8n-cls.pt")
+model.train(data="dataset", epochs=10, imgsz=224)
+
+print("\n✅ Training complete! Model saved to: runs/classify/train/weights/best.pt")
+
+# -----------------------------------------------------------
+# STEP 5: TEST ON NEW IMAGE
+# -----------------------------------------------------------
+print("\n📸 Upload an image to test (Real or AI)...")
+test_upload = files.upload()
+test_img = list(test_upload.keys())[0]
+
+print(f"🔍 Running inference on {test_img}...")
+results = model.predict(source=test_img, save=False)
+pred_class = results[0].names[results[0].probs.top1]
+conf = results[0].probs.top1conf.item() * 100
+
+print(f"\n🧠 Prediction: {pred_class.upper()} ({conf:.2f}%)")
